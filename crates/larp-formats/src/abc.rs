@@ -238,9 +238,10 @@ impl Abc {
         let dot = full.iter().rposition(|&byte| byte == b'.')?;
         let package = full.get(..dot)?;
         let name = full.get(dot + 1..)?;
-        if package.is_empty()
-            || name.is_empty()
-            || package.split(|&byte| byte == b'.').any(|part| part.is_empty())
+        if name.is_empty()
+            || package
+                .split(|&byte| byte == b'.')
+                .any(|part| part.is_empty())
         {
             return None;
         }
