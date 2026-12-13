@@ -354,7 +354,13 @@ const UNCAPPED_VIEWS: u32 = 1 << 21;
 // vkd3d can accept a larger heap even though replacement shaders still
 // require the portable layout (PR #204).
 fn probe_large_heap(wine: bool, amd: bool, uncapped: Option<&str>) -> bool {
-    !wine && (!amd || uncapped.is_some_and(|v| v.trim() == "1"))
+    if wine {
+        // Proton's D3D12 bridge can expose larger heaps, but only opt AMD
+        // hosts in: RADV does not use the native driver's replacement path.
+        amd && uncapped.is_some_and(|v| v.trim() == "1")
+    } else {
+        !amd || uncapped.is_some_and(|v| v.trim() == "1")
+    }
 }
 
 /// Picks, once, the null slot at the end of every host view heap and tells
@@ -4701,12 +4707,14 @@ mod tests {
     }
 
     #[test]
-    fn portable_layout_on_wine_and_radeon() {
+    fn large_heap_probe_preserves_portable_defaults_and_honors_amd_wine_opt_in() {
         assert!(super::probe_large_heap(false, false, None));
         assert!(!super::probe_large_heap(false, true, None));
         assert!(super::probe_large_heap(false, true, Some("1")));
         assert!(!super::probe_large_heap(true, false, None));
-        assert!(!super::probe_large_heap(true, true, Some("1")));
+        assert!(super::probe_large_heap(true, true, Some("1")));
+        assert!(!super::probe_large_heap(true, true, Some("true")));
+        assert!(!super::probe_large_heap(true, false, Some("1")));
     }
 
     #[test]
