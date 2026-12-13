@@ -356,7 +356,7 @@ const UNCAPPED_VIEWS: u32 = 1 << 21;
 fn probe_large_heap(wine: bool, amd: bool, uncapped: Option<&str>) -> bool {
     if wine {
         // Proton's D3D12 bridge can expose larger heaps, but only opt AMD
-        // hosts in: RADV does not use the native driver's replacement path.
+        // hosts in when they explicitly enable the larger-heap opt-in.
         amd && uncapped.is_some_and(|v| v.trim() == "1")
     } else {
         !amd || uncapped.is_some_and(|v| v.trim() == "1")
