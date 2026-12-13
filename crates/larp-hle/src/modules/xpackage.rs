@@ -4,7 +4,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::{c_char, c_void};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use super::xasync::{self, AsyncBlock};
@@ -46,25 +46,35 @@ fn is_ours(id: *const c_char) -> bool {
     text(id).is_some_and(|id| id == identifier())
 }
 
-/// Bytes in the package folder, counted once.
-fn package_bytes() -> u64 {
-    fn size(dir: &Path) -> u64 {
+fn directory_bytes(dir: &Path) -> u64 {
+    fn size(dir: &Path, visited: &mut std::collections::HashSet<PathBuf>) -> u64 {
+        let Ok(canonical) = std::fs::canonicalize(dir) else {
+            return 0;
+        };
+        if !visited.insert(canonical) {
+            return 0;
+        }
         let Ok(entries) = std::fs::read_dir(dir) else {
             return 0;
         };
         entries
             .flatten()
             .map(|e| match e.metadata() {
-                Ok(m) if m.is_dir() => size(&e.path()),
+                Ok(m) if m.is_dir() => size(&e.path(), visited),
                 Ok(m) => m.len(),
                 Err(_) => 0,
             })
             .sum()
     }
+    size(dir, &mut std::collections::HashSet::new())
+}
+
+/// Bytes in the package folder, counted once.
+fn package_bytes() -> u64 {
     static BYTES: OnceLock<u64> = OnceLock::new();
     *BYTES.get_or_init(|| {
         let exe = runtime::main_image().and_then(runtime::image_path);
-        exe.as_deref().and_then(Path::parent).map_or(0, size)
+        exe.as_deref().and_then(Path::parent).map_or(0, directory_bytes)
     })
 }
 
@@ -327,3 +337,59 @@ static VTABLE: Methods<40> = Methods([
     mount_result as *const (),          // 0x130
     enumerate as *const (),             // 0x138
 ]);
+
+#[cfg(test)]
+mod tests {
+    use super::directory_bytes;
+    use std::path::PathBuf;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "larp-package-size-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Scratch(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn package_size_counts_nested_files_once_through_a_directory_junction_cycle() {
+        let scratch = Scratch::new();
+        let nested = scratch.0.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(scratch.0.join("root.bin"), b"root").unwrap();
+        std::fs::write(nested.join("nested.bin"), b"data!").unwrap();
+
+        let junction = scratch.0.join("cycle");
+        let result = std::process::Command::new("cmd.exe")
+            .args(["/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&scratch.0)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "could not create test junction: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+
+        assert_eq!(directory_bytes(&scratch.0), 9);
+        assert_eq!(
+            std::fs::canonicalize(junction).unwrap(),
+            std::fs::canonicalize(&scratch.0).unwrap()
+        );
+    }
+}
