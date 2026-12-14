@@ -355,9 +355,9 @@ const UNCAPPED_VIEWS: u32 = 1 << 21;
 // require the portable layout (PR #204).
 fn probe_large_heap(wine: bool, amd: bool, uncapped: Option<&str>) -> bool {
     if wine {
-        // Proton's D3D12 bridge can expose larger heaps, but only opt AMD
-        // hosts in when they explicitly enable the larger-heap opt-in.
-        amd && uncapped.is_some_and(|v| v.trim() == "1")
+        // Replacement shaders still depend on the portable heap layout on
+        // Wine, so keep Proton on that layout even when the opt-in is set.
+        false
     } else {
         !amd || uncapped.is_some_and(|v| v.trim() == "1")
     }
@@ -4707,12 +4707,12 @@ mod tests {
     }
 
     #[test]
-    fn large_heap_probe_preserves_portable_defaults_and_honors_amd_wine_opt_in() {
+    fn large_heap_probe_preserves_portable_defaults_and_only_opts_in_native_amd() {
         assert!(super::probe_large_heap(false, false, None));
         assert!(!super::probe_large_heap(false, true, None));
         assert!(super::probe_large_heap(false, true, Some("1")));
         assert!(!super::probe_large_heap(true, false, None));
-        assert!(super::probe_large_heap(true, true, Some("1")));
+        assert!(!super::probe_large_heap(true, true, Some("1")));
         assert!(!super::probe_large_heap(true, true, Some("true")));
         assert!(!super::probe_large_heap(true, false, Some("1")));
     }
